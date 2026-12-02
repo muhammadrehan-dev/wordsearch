@@ -54,6 +54,10 @@ def _has_collinear_overlap(
     return False
 
 
+def _sector(row: int, col: int, size: int) -> tuple[int, int]:
+    return (min(2, (row * 3) // size), min(2, (col * 3) // size))
+
+
 def _place_word(
     grid: list[list[str]],
     word: str,
@@ -62,14 +66,38 @@ def _place_word(
     dr: int,
     dc: int,
     cell_dirs: dict[tuple[int, int], set[tuple[int, int]]],
+    sector_counts: list[list[int]],
+    dir_counts: dict[tuple[int, int], int],
 ) -> list[tuple[int, int]]:
+    size = len(grid)
     coords: list[tuple[int, int]] = []
     for i, ch in enumerate(word):
         r, c = row + dr * i, col + dc * i
         grid[r][c] = ch
         cell_dirs.setdefault((r, c), set()).add((dr, dc))
+        sr, sc = _sector(r, c, size)
+        sector_counts[sr][sc] += 1
         coords.append((r, c))
+    dir_counts[(dr, dc)] = dir_counts.get((dr, dc), 0) + 1
     return coords
+
+
+def _slot_score(
+    word: str,
+    row: int,
+    col: int,
+    dr: int,
+    dc: int,
+    size: int,
+    sector_counts: list[list[int]],
+    dir_counts: dict[tuple[int, int], int],
+) -> float:
+    sector_load = sum(
+        sector_counts[sr][sc]
+        for sr, sc in (_sector(row + dr * i, col + dc * i, size) for i in range(len(word)))
+    )
+    dir_load = dir_counts.get((dr, dc), 0) * 3.0
+    return sector_load + dir_load + random.uniform(0.0, 2.5)
 
 
 def _find_crossing_slots(
@@ -110,22 +138,46 @@ def _try_place_word(
     word: str,
     size: int,
     cell_dirs: dict[tuple[int, int], set[tuple[int, int]]],
+    sector_counts: list[list[int]],
+    dir_counts: dict[tuple[int, int], int],
+    prefer_crossing: bool,
 ) -> list[tuple[int, int]] | None:
-    # Prefer placements that cross an existing word at a matching letter.
-    crossings = _find_crossing_slots(grid, word, size, cell_dirs)
-    if crossings:
-        sr, sc, dr, dc = random.choice(crossings)
-        return _place_word(grid, word, sr, sc, dr, dc, cell_dirs)
+    if prefer_crossing:
+        crossings = _find_crossing_slots(grid, word, size, cell_dirs)
+        if crossings:
+            best = min(
+                crossings,
+                key=lambda s: _slot_score(
+                    word, s[0], s[1], s[2], s[3], size, sector_counts, dir_counts
+                ),
+            )
+            return _place_word(
+                grid, word, best[0], best[1], best[2], best[3], cell_dirs, sector_counts, dir_counts
+            )
 
-    # Fast random probing, then exhaustive shuffled fallback.
-    for _ in range(300):
+    # Sample random valid placements and pick the one in the least-crowded region/direction.
+    candidates: list[tuple[int, int, int, int]] = []
+    for _ in range(320):
         r = random.randrange(size)
         c = random.randrange(size)
         dr, dc = random.choice(DIRECTIONS)
         if _can_place(grid, word, r, c, dr, dc) and not _has_collinear_overlap(
             word, r, c, dr, dc, cell_dirs
         ):
-            return _place_word(grid, word, r, c, dr, dc, cell_dirs)
+            candidates.append((r, c, dr, dc))
+            if len(candidates) >= 40:
+                break
+
+    if candidates:
+        best = min(
+            candidates,
+            key=lambda s: _slot_score(
+                word, s[0], s[1], s[2], s[3], size, sector_counts, dir_counts
+            ),
+        )
+        return _place_word(
+            grid, word, best[0], best[1], best[2], best[3], cell_dirs, sector_counts, dir_counts
+        )
 
     slots = [
         (r, c, dr, dc)
@@ -138,26 +190,35 @@ def _try_place_word(
         if _can_place(grid, word, r, c, dr, dc) and not _has_collinear_overlap(
             word, r, c, dr, dc, cell_dirs
         ):
-            return _place_word(grid, word, r, c, dr, dc, cell_dirs)
+            return _place_word(
+                grid, word, r, c, dr, dc, cell_dirs, sector_counts, dir_counts
+            )
     return None
 
 
 def generate_grid(
     word_pool: list[str], size: int = GRID_SIZE, count: int = WORD_COUNT
 ) -> tuple[list[list[str]], dict[str, list[tuple[int, int]]]]:
-    """Generate a size x size letter grid hiding `count` words in all 8 directions."""
+    """Generate a size x size letter grid hiding `count` words across all sectors and 8 directions."""
     candidates = [w.upper() for w in word_pool if len(w) <= size]
     chosen = random.sample(candidates, min(count, len(candidates)))
     ordered = sorted(chosen, key=len, reverse=True)
+    # Scatter anchor words first across the board, then allow ~45% of words to cross them.
+    scatter_quota = max(4, (len(ordered) * 55) // 100)
 
     for _ in range(25):
         grid = [["" for _ in range(size)] for _ in range(size)]
         cell_dirs: dict[tuple[int, int], set[tuple[int, int]]] = {}
+        sector_counts = [[0, 0, 0] for _ in range(3)]
+        dir_counts: dict[tuple[int, int], int] = {}
         placements: dict[str, list[tuple[int, int]]] = {}
         placed_all = True
 
-        for word in ordered:
-            coords = _try_place_word(grid, word, size, cell_dirs)
+        for idx, word in enumerate(ordered):
+            prefer_crossing = idx >= scatter_quota and random.random() < 0.8
+            coords = _try_place_word(
+                grid, word, size, cell_dirs, sector_counts, dir_counts, prefer_crossing
+            )
             if coords is None:
                 placed_all = False
                 break
