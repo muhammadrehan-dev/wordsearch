@@ -9,7 +9,7 @@ A word search game built with Python's standard library (`tkinter`).
 ## Features
 
 - **Opening Setup Screen**: Choose Category, Difficulty, and Show/Hide Word Names before starting a game (visibility locks once the game starts)
-- **10 Categories**: `Animals`, `Fruits`, `Vegetables`, `Countries`, `Sports`, `Space`, `Colors`, `Music`, `Ocean`, `Food`
+- **15 Categories**: `Animals`, `Fruits`, `Vegetables`, `Countries`, `Sports`, `Space`, `Colors`, `Music`, `Ocean`, `Food`, `Science`, `Nature`, `Vehicles`, `Jobs`, `Tech` (50 words each)
 - **4 Difficulty Levels**:
   - `Easy (10x10)` — 8 words
   - `Medium (15x15)` — 12 words
